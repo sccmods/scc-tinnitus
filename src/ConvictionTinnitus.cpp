@@ -581,14 +581,8 @@ float FilterFreq(float hz) {
     return Clamp(w, 0.0f, kMaxFilterFreq);
 }
 
-// Volume and filter from the heard level (game thread). active = playing, not paused or loading.
-void ApplySound(bool active) {
-    float h = active ? g_heard : 0.0f;
-    float m = g_cfg.muffle / 100.0f;
-    float ring = Clamp(g_cfg.ringing / 100.0f * 0.30f * powf(h, 1.5f), 0.0f, 1.0f);
-    float vol = 1.0f - 0.5f * m * h;
-    float cut = 20000.0f * powf(kMinCutoff / 20000.0f, m * powf(h, 0.8f));
-    float freq = h > 0.001f && m > 0.0f ? FilterFreq(cut) : kMaxFilterFreq;
+// Sets the voices (game thread and watchdog thread; takes g_audio).
+void SetVoices(float freq, float vol, float ring) {
     EnterCriticalSection(&g_audio);
     __try {
         if (g_world) {
@@ -611,6 +605,33 @@ void ApplySound(bool active) {
     LeaveCriticalSection(&g_audio);
 }
 
+// Volume and filter from the heard level (game thread). active = playing, not paused, loading or in the
+// background (the game's own sound stops there, so the ringing must too).
+void ApplySound(bool active) {
+    float h = active && scc::GameIsForeground() ? g_heard : 0.0f;
+    float m = g_cfg.muffle / 100.0f;
+    float ring = Clamp(g_cfg.ringing / 100.0f * 0.30f * powf(h, 1.5f), 0.0f, 1.0f);
+    float vol = 1.0f - 0.5f * m * h;
+    float cut = 20000.0f * powf(kMinCutoff / 20000.0f, m * powf(h, 0.8f));
+    float freq = h > 0.001f && m > 0.0f ? FilterFreq(cut) : kMaxFilterFreq;
+    SetVoices(freq, vol, ring);
+}
+
+// The engine tick stops while the game loads, blocks or sleeps (minimised): silence the ringing and lift the
+// filter from here, or they would keep playing at their last level.
+volatile LONG g_lastTickMs = 0;
+volatile LONG g_stalled = 0;
+
+DWORD WINAPI Watchdog(LPVOID) {
+    for (;;) {
+        Sleep(50);
+        LONG last = g_lastTickMs;
+        if (!last || g_stalled || static_cast<LONG>(GetTickCount()) - last < 150) continue;
+        InterlockedExchange(&g_stalled, 1);
+        SetVoices(kMaxFilterFreq, 1.0f, 0.0f);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Engine tick (game thread)
 // ---------------------------------------------------------------------------------------------
@@ -621,6 +642,7 @@ TickFn g_origTick = reinterpret_cast<TickFn>(FN_Tick);
 BYTE* g_lastLevel = nullptr;
 float g_lastTime = -1.0f;
 float g_loggedLevel = 0.0f;
+DWORD g_lastAdvanceMs = 0;
 
 inline DWORD U32(BYTE* p, DWORD off) { return *reinterpret_cast<DWORD*>(p + off); }
 inline BYTE* PTR(BYTE* p, DWORD off) { return reinterpret_cast<BYTE*>(U32(p, off)); }
@@ -653,8 +675,12 @@ void Update(BYTE* eng) {
     }
     float dt = now - g_lastTime;
     g_lastTime = now;
-    bool running = li && dt > 0.0f && dt < 0.5f;
-    if (running) {
+    // A frame without a sim step (co-op lockstep) is not a pause: only 250 ms without game time is.
+    DWORD ms = GetTickCount();
+    bool advanced = li && dt > 0.0f && dt < 0.5f;
+    if (advanced) g_lastAdvanceMs = ms;
+    bool running = li && g_lastAdvanceMs && ms - g_lastAdvanceMs < 250;
+    if (advanced) {
         g_sinceShot += dt;
         if (g_sinceShot > kHold) g_level = Clamp(g_level - dt / g_cfg.fade, 0.0f, 1.0f);
         float k = Clamp(dt / kAttack, 0.0f, 1.0f);
@@ -669,6 +695,11 @@ void Update(BYTE* eng) {
 }
 
 void __fastcall Hook_Tick(BYTE* eng, void* edx, float dt) {
+    InterlockedExchange(&g_lastTickMs, static_cast<LONG>(GetTickCount()) | 1);
+    if (g_stalled) {  // the watchdog set the voices: make the next apply rewrite them
+        g_setVol = g_setRing = g_setFreq = -1.0f;
+        InterlockedExchange(&g_stalled, 0);
+    }
     __try {
         Update(eng);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -679,31 +710,14 @@ void __fastcall Hook_Tick(BYTE* eng, void* edx, float dt) {
 // ---------------------------------------------------------------------------------------------
 // Install
 // ---------------------------------------------------------------------------------------------
-// The call site holds the game's "call [reg+0x314]" or another mod's "call rel32" (chained).
-bool PatchNoiseCall(DWORD site, const char* vtCall, void* thunk, DWORD& next, const char* what) {
-    auto p = reinterpret_cast<const BYTE*>(site);
-    next = 0;
-    if (CheckBytes(site, vtCall)) {
-    } else if (p[0] == 0xE8) {
-        DWORD t = site + 5 + *reinterpret_cast<const DWORD*>(p + 1);
-        HMODULE owner = nullptr;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCSTR>(t), &owner);
-        if (!owner || owner == GetModuleHandleA(nullptr)) {
-            Log("%s call %08lX targets %08lX; left alone", what, site, t);
-            return false;
-        }
-        next = t;
-    } else {
-        Log("%s call %08lX: unexpected bytes; left alone", what, site);
-        return false;
-    }
-    BYTE b[6] = {0xE8, 0, 0, 0, 0, 0x90};
-    DWORD rel = reinterpret_cast<DWORD>(thunk) - (site + 5);
-    memcpy(b + 1, &rel, 4);
-    bool ok = WriteCodeAtomic(site, b, 6);
-    Log("%s noise hook at %08lX%s: %s", what, site, next ? " (chained)" : "", ok ? "ok" : "FAILED");
-    return ok;
+// The call site holds the game's "call [reg+0x314]" or another mod's hook (chained, any load order).
+bool PatchNoiseCall(DWORD site, const BYTE (&orig)[6], void* thunk, DWORD& next, const char* what) {
+    void* to = nullptr;
+    int r = scc::ChainCall6(reinterpret_cast<BYTE*>(site), orig, thunk, &to);
+    if (r == 1) next = reinterpret_cast<DWORD>(to);
+    if (r == 0) Log("%s call %08lX: unexpected bytes; left alone", what, site);
+    else Log("%s noise hook at %08lX%s: %s", what, site, next ? " (chained)" : "", r > 0 ? "ok" : "FAILED");
+    return r > 0;
 }
 
 bool Install() {
@@ -747,9 +761,11 @@ bool Install() {
         Log("Could not hook the engine tick");
         return false;
     }
-    PatchNoiseCall(CALL_GunNoise, "FF 92 14 03 00 00", reinterpret_cast<void*>(&Thunk_GunNoise), g_gunNext,
+    static const BYTE kGunCall[6] = {0xFF, 0x92, 0x14, 0x03, 0x00, 0x00};
+    static const BYTE kBlastCall[6] = {0xFF, 0x90, 0x14, 0x03, 0x00, 0x00};
+    PatchNoiseCall(CALL_GunNoise, kGunCall, reinterpret_cast<void*>(&Thunk_GunNoise), g_gunNext,
                    "Gunfire");
-    PatchNoiseCall(CALL_BlastNoise, "FF 90 14 03 00 00", reinterpret_cast<void*>(&Thunk_BlastNoise), g_blastNext,
+    PatchNoiseCall(CALL_BlastNoise, kBlastCall, reinterpret_cast<void*>(&Thunk_BlastNoise), g_blastNext,
                    "Explosion");
     return true;
 }
@@ -779,7 +795,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (char* slash = strrchr(g_dir, '\\')) *slash = '\0';
     LoadConfig();
     if (g_cfg.log) g_log = OpenLog(g_dir, "ConvictionTinnitus");
-    LogSettings("ConvictionTinnitus 1 loaded");
+    LogSettings("ConvictionTinnitus 2 loaded");
+    scc::g_pid = GetCurrentProcessId();
     if (!Install()) Log("Unsupported game build; nothing was changed");
+    else if (HANDLE t = CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr)) CloseHandle(t);
     return TRUE;
 }
