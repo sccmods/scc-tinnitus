@@ -283,12 +283,28 @@ WAVEFORMATEX g_pcmFmt = {};
 float g_setVol = -1.0f, g_setRing = -1.0f, g_setFreq = -1.0f;
 
 CoCreateFn g_coNext = nullptr;
-CreateSourceFn g_createSource = nullptr;
-CreateSubmixFn g_createSubmix = nullptr;
-CreateMasterFn g_createMaster = nullptr;
-ReleaseFn g_release = nullptr;
-DestroyFn g_destroyMaster = nullptr;
-// Voice method originals, one set per vtable (source voices, submix voices).
+// Method originals, one set per vtable: a recreated engine or voice can come with a new vtable (the
+// XAudio2 DLL unloaded and loaded again elsewhere), or the same one with the hooks gone (loaded again
+// at the same address). Entries are added under g_audio and never removed; the hooks read them
+// without the lock (an entry is complete before its slots point at the hooks).
+constexpr int kMaxVts = 8;
+struct EngineVt {
+    void** vt;
+    ReleaseFn release;
+    CreateSourceFn createSource;
+    CreateSubmixFn createSubmix;
+    CreateMasterFn createMaster;
+};
+EngineVt g_evts[kMaxVts] = {};
+volatile LONG g_evtCount = 0;
+
+struct MasterVt {
+    void** vt;
+    DestroyFn destroy;
+};
+MasterVt g_mvts[kMaxVts] = {};
+volatile LONG g_mvtCount = 0;
+
 struct VoiceVt {
     void** vt;
     SetOutputVoicesFn setOutputs;
@@ -297,14 +313,28 @@ struct VoiceVt {
     SetOutputMatrixFn setMatrix;
     GetOutputMatrixFn getMatrix;
 };
-VoiceVt g_vts[2] = {};
-int g_vtCount = 0;
+VoiceVt g_vts[kMaxVts] = {};
+volatile LONG g_vtCount = 0;
 
-const VoiceVt* VtOf(void* voice) {
-    void** vt = Vt(voice);
-    for (int i = 0; i < g_vtCount; ++i)
-        if (g_vts[i].vt == vt) return &g_vts[i];
+template <class T>
+T* Entry(T* table, LONG count, void** vt) {
+    for (LONG i = 0; i < count; ++i)
+        if (table[i].vt == vt) return &table[i];
     return nullptr;
+}
+const VoiceVt* VtOf(void* voice) { return Entry(g_vts, g_vtCount, Vt(voice)); }
+const EngineVt* EngineOf(void* engine) { return Entry(g_evts, g_evtCount, Vt(engine)); }
+const MasterVt* MasterOf(void* master) { return Entry(g_mvts, g_mvtCount, Vt(master)); }
+
+// The entry for vt to fill (re-)hooking it: the old one (stale originals) or a new one; null if full.
+template <class T>
+T* NewEntry(T* table, volatile LONG& count, void** vt) {
+    if (T* e = Entry(table, count, vt)) return e;
+    if (count >= kMaxVts) return nullptr;
+    T* e = &table[count];
+    memset(e, 0, sizeof(*e));
+    e->vt = vt;
+    return e;
 }
 
 bool Ours(void* v) { return v && (v == g_world || v == g_ring); }
@@ -352,17 +382,39 @@ void __stdcall Hook_GetOutputMatrix(void* self, void* dest, UINT32 src, UINT32 d
     VtOf(self)->getMatrix(self, Route(self, dest), src, dst, m);
 }
 
+HMODULE ModuleOf(const void* p) {
+    HMODULE m = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       static_cast<LPCSTR>(p), &m);
+    return m;
+}
+
+// Whether vt needs (re-)hooking at slot: not yet ours, and either new to us or holding the DLL's own
+// function again (reloaded at the same address). A known vtable whose slot points elsewhere has a
+// hook stacked on ours: leave it, it still calls ours.
+template <class T>
+bool NeedsHook(T* table, LONG count, void** vt, int slot, void* hook) {
+    if (vt[slot] == hook) return false;
+    if (!Entry(table, count, vt)) return true;
+    HMODULE m = ModuleOf(vt);
+    return m && ModuleOf(vt[slot]) == m;
+}
+
 void HookVoiceVt(void* voice, const char* what) {
     void** vt = Vt(voice);
-    if (VtOf(voice) || g_vtCount >= 2) return;
-    VoiceVt& v = g_vts[g_vtCount];
-    v.vt = vt;
+    if (!NeedsHook(g_vts, g_vtCount, vt, V_SetOutputVoices, reinterpret_cast<void*>(&Hook_SetOutputVoices))) return;
+    VoiceVt* e = NewEntry(g_vts, g_vtCount, vt);
+    if (!e) {
+        Log("%s voice vtable %p: too many vtables, not hooked", what, vt);
+        return;
+    }
+    VoiceVt& v = *e;
     v.setOutputs = reinterpret_cast<SetOutputVoicesFn>(vt[V_SetOutputVoices]);
     v.setOutFilter = reinterpret_cast<SetOutputFilterFn>(vt[V_SetOutputFilter]);
     v.getOutFilter = reinterpret_cast<GetOutputFilterFn>(vt[V_GetOutputFilter]);
     v.setMatrix = reinterpret_cast<SetOutputMatrixFn>(vt[V_SetOutputMatrix]);
     v.getMatrix = reinterpret_cast<GetOutputMatrixFn>(vt[V_GetOutputMatrix]);
-    ++g_vtCount;  // visible before the slots point at the hooks
+    if (e == &g_vts[g_vtCount]) InterlockedIncrement(&g_vtCount);  // visible before the slots point at the hooks
     DWORD b = reinterpret_cast<DWORD>(vt);
     bool ok = PatchSlot(b, V_SetOutputVoices * 4, reinterpret_cast<void*>(&Hook_SetOutputVoices)) &&
               PatchSlot(b, V_SetOutputFilter * 4, reinterpret_cast<void*>(&Hook_SetOutputFilter)) &&
@@ -442,8 +494,10 @@ void BuildVoices(void* engine, void* master) {
     VoiceDetails md = {};
     Fn<GetDetailsFn>(master, V_GetDetails)(master, &md);
     g_masterRate = md.rate ? md.rate : 48000;
+    const EngineVt* e = EngineOf(engine);
+    if (!e) return;
     void* world = nullptr;
-    HRESULT hr = g_createSubmix(engine, &world, md.channels, md.rate, VOICE_USEFILTER, kWorldStage, nullptr, nullptr);
+    HRESULT hr = e->createSubmix(engine, &world, md.channels, md.rate, VOICE_USEFILTER, kWorldStage, nullptr, nullptr);
     if (FAILED(hr) || !world) {
         Log("Mastering voice %p (%u ch, %u Hz): filter voice FAILED (%08lX), sound left alone", master, md.channels,
             md.rate, hr);
@@ -452,7 +506,7 @@ void BuildVoices(void* engine, void* master) {
     HookVoiceVt(world, "Submix");
     MakeRinging();
     void* ring = nullptr;
-    hr = g_createSource(engine, &ring, &g_pcmFmt, 0, 2.0f, nullptr, nullptr, nullptr);
+    hr = e->createSource(engine, &ring, &g_pcmFmt, 0, 2.0f, nullptr, nullptr, nullptr);
     if (SUCCEEDED(hr) && ring) {
         HookVoiceVt(ring, "Source");
         Fn<SetVolumeFn>(ring, V_SetVolume)(ring, 0.0f, 0);
@@ -486,18 +540,26 @@ void __stdcall Hook_DestroyMaster(void* self) {
         DropVoices(true);
     }
     LeaveCriticalSection(&g_audio);
-    g_destroyMaster(self);
+    MasterOf(self)->destroy(self);
 }
 
 HRESULT __stdcall Hook_CreateMaster(void* self, void** pp, UINT32 ch, UINT32 rate, UINT32 flags, UINT32 dev,
                                     const void* fx) {
-    HRESULT hr = g_createMaster(self, pp, ch, rate, flags, dev, fx);
+    HRESULT hr = EngineOf(self)->createMaster(self, pp, ch, rate, flags, dev, fx);
     if (FAILED(hr) || !pp || !*pp) return hr;
     EnterCriticalSection(&g_audio);
     __try {
-        if (!g_destroyMaster) {
-            g_destroyMaster = reinterpret_cast<DestroyFn>(Vt(*pp)[V_Destroy]);
-            PatchSlot(reinterpret_cast<DWORD>(Vt(*pp)), V_Destroy * 4, reinterpret_cast<void*>(&Hook_DestroyMaster));
+        void** vt = Vt(*pp);
+        void* hook = reinterpret_cast<void*>(&Hook_DestroyMaster);
+        if (NeedsHook(g_mvts, g_mvtCount, vt, V_Destroy, hook)) {
+            if (MasterVt* m = NewEntry(g_mvts, g_mvtCount, vt)) {
+                m->destroy = reinterpret_cast<DestroyFn>(vt[V_Destroy]);
+                if (m == &g_mvts[g_mvtCount]) InterlockedIncrement(&g_mvtCount);
+                if (!PatchSlot(reinterpret_cast<DWORD>(vt), V_Destroy * 4, hook))
+                    Log("Mastering voice vtable %p: PATCH FAILED", vt);
+            } else {
+                Log("Mastering voice vtable %p: too many vtables, not hooked", vt);
+            }
         }
         if (g_master) DropVoices(true);  // a second mastering voice: start over on the new one
         g_master = *pp;
@@ -515,8 +577,9 @@ HRESULT __stdcall Hook_CreateSource(void* self, void** pp, const WAVEFORMATEX* f
                                     void* cb, const Sends* sends, const void* fx) {
     RoutedSends r;
     const Sends* s = RouteSends(nullptr, sends, r);
-    HRESULT hr = g_createSource(self, pp, fmt, flags, ratio, cb, s, fx);
-    if (s != sends && FAILED(hr)) hr = g_createSource(self, pp, fmt, flags, ratio, cb, sends, fx);
+    CreateSourceFn create = EngineOf(self)->createSource;
+    HRESULT hr = create(self, pp, fmt, flags, ratio, cb, s, fx);
+    if (s != sends && FAILED(hr)) hr = create(self, pp, fmt, flags, ratio, cb, sends, fx);
     return hr;
 }
 
@@ -524,13 +587,14 @@ HRESULT __stdcall Hook_CreateSubmix(void* self, void** pp, UINT32 ch, UINT32 rat
                                     const Sends* sends, const void* fx) {
     RoutedSends r;
     const Sends* s = RouteSends(nullptr, sends, r);
-    HRESULT hr = g_createSubmix(self, pp, ch, rate, flags, stage, s, fx);
-    if (s != sends && FAILED(hr)) hr = g_createSubmix(self, pp, ch, rate, flags, stage, sends, fx);
+    CreateSubmixFn create = EngineOf(self)->createSubmix;
+    HRESULT hr = create(self, pp, ch, rate, flags, stage, s, fx);
+    if (s != sends && FAILED(hr)) hr = create(self, pp, ch, rate, flags, stage, sends, fx);
     return hr;
 }
 
 ULONG __stdcall Hook_Release(void* self) {
-    ULONG n = g_release(self);
+    ULONG n = EngineOf(self)->release(self);
     if (n == 0 && self == g_engine) {
         EnterCriticalSection(&g_audio);
         DropVoices(false);  // the engine took them with it
@@ -541,17 +605,21 @@ ULONG __stdcall Hook_Release(void* self) {
     return n;
 }
 
-bool g_engineHooked = false;
-
+// Every new engine: hooked again when its vtable is new or lost the hooks (g_audio held).
 void HookEngine(void* engine) {
-    if (g_engineHooked) return;
-    g_engineHooked = true;
     void** vt = Vt(engine);
+    if (!NeedsHook(g_evts, g_evtCount, vt, E_Release, reinterpret_cast<void*>(&Hook_Release))) return;
+    EngineVt* e = NewEntry(g_evts, g_evtCount, vt);
+    if (!e) {
+        Log("XAudio2 engine %p (vtable %p): too many vtables, not hooked", engine, vt);
+        return;
+    }
     DWORD b = reinterpret_cast<DWORD>(vt);
-    g_release = reinterpret_cast<ReleaseFn>(vt[E_Release]);
-    g_createSource = reinterpret_cast<CreateSourceFn>(vt[E_CreateSource]);
-    g_createSubmix = reinterpret_cast<CreateSubmixFn>(vt[E_CreateSubmix]);
-    g_createMaster = reinterpret_cast<CreateMasterFn>(vt[E_CreateMaster]);
+    e->release = reinterpret_cast<ReleaseFn>(vt[E_Release]);
+    e->createSource = reinterpret_cast<CreateSourceFn>(vt[E_CreateSource]);
+    e->createSubmix = reinterpret_cast<CreateSubmixFn>(vt[E_CreateSubmix]);
+    e->createMaster = reinterpret_cast<CreateMasterFn>(vt[E_CreateMaster]);
+    if (e == &g_evts[g_evtCount]) InterlockedIncrement(&g_evtCount);
     bool ok = PatchSlot(b, E_Release * 4, reinterpret_cast<void*>(&Hook_Release)) &&
               PatchSlot(b, E_CreateSource * 4, reinterpret_cast<void*>(&Hook_CreateSource)) &&
               PatchSlot(b, E_CreateSubmix * 4, reinterpret_cast<void*>(&Hook_CreateSubmix)) &&
