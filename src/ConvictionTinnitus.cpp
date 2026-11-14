@@ -6,7 +6,8 @@
 //
 // Hearing (see notes\tinnitus.md):
 //   * Gunfire: the weapon's MakeNoise call at 0x5409FA (call [edx+0x314]; radius, event, location*,
-//     instigator, source). Event 0x35 = silenced. Explosions: the MakeNoise call at 0x51DDF0, event 0x31.
+//     instigator, source). Silenced = the weapon's IsSilenced (0x53ED04): guards' shots are always event
+//     0x33, silencer or not, so the event alone misses them. Explosions: the MakeNoise call at 0x51DDF0, event 0x31.
 //     Both calls are redirected through a thunk that reads the arguments and then calls MakeNoise as before.
 //   * The listener is the local player's pawn (UGameEngine local controller +0x388, location +0x94).
 // Sound (XAudio2 2.4, created by the game with CoCreateInstance):
@@ -54,6 +55,7 @@ constexpr DWORD FN_Tick = 0x0079F0D9;
 constexpr DWORD SLOT_LocalController = 0x128;   // APlayerController* __thiscall(engine)
 constexpr DWORD FN_LocalController = 0x00796F8A;
 constexpr DWORD FN_GetAIManager = 0x005817C7;   // AEAIManager* __cdecl()
+constexpr DWORD FN_IsSilenced = 0x0053ED04;     // BOOL __thiscall(weapon)
 constexpr DWORD AIM_LevelInfo = 0x130;
 constexpr DWORD LI_TimeSeconds = 0x688;
 constexpr DWORD PC_Pawn = 0x388;
@@ -75,6 +77,8 @@ const Sig kSigs[] = {
     {FN_Tick, "55 8D 6C 24 8C 81 EC 0C 01 00 00 53 56 57 33 FF", "UGameEngine::Tick"},
     {FN_LocalController, "8B 81 9C 01 00 00 56 33 F6 3B C6 75", "GetLocalController"},
     {FN_GetAIManager, "E8 69 0F 01 00 85 C0 74 07 8B 80 B8 11 00 00 C3", "AIManager accessor"},
+    {FN_IsSilenced, "56 8B F1 F6 86 54 08 00 00 10 74 05 33 C0 40 5E C3", "IsSilenced"},
+    {0x00540995, "8B CB E8 68 E3 FF FF", "gunfire noise: IsSilenced(weapon)"},
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -196,15 +200,16 @@ int g_shotLines = 0;
 constexpr int kMaxShotLines = 300;
 
 // One noise heard: event, location, the noise's radius (how far guards hear it).
-void Heard(int ev, const float* at, float radius, bool blast) {
+void Heard(int ev, const float* at, float radius, bool blast, bool silenced = false) {
     if (!g_haveEar || !at) return;
     float dx = at[0] - g_ear[0], dy = at[1] - g_ear[1], dz = at[2] - g_ear[2];
     float d = sqrtf(dx * dx + dy * dy + dz * dz);
     // Ears reach further than the guards' hearing radius the noise carries.
     float reach = radius > 0.0f && radius < 1.0e6f ? radius : 4000.0f;
-    reach = blast ? fmaxf(reach * 2.0f, 6000.0f) : ev == EV_Silenced ? fmaxf(reach, 1500.0f) : fmaxf(reach * 1.5f, 4000.0f);
+    silenced = !blast && (silenced || ev == EV_Silenced);
+    reach = blast ? fmaxf(reach * 2.0f, 6000.0f) : silenced ? fmaxf(reach, 1500.0f) : fmaxf(reach * 1.5f, 4000.0f);
     if (d > reach) return;
-    float weight = blast ? g_cfg.explosions : ev == EV_Silenced ? g_cfg.silenced / 100.0f : 1.0f;
+    float weight = blast ? g_cfg.explosions : silenced ? g_cfg.silenced / 100.0f : 1.0f;
     float closeness = 1.0f / (1.0f + g_cfg.distance * d / 1000.0f);  // d in cm: Distance 1 halves it at 10 m
     float dose = Clamp(kShotDose * g_cfg.sensitivity * weight * closeness, 0.0f, 1.0f);
     if (dose <= 0.0f) return;
@@ -212,16 +217,21 @@ void Heard(int ev, const float* at, float radius, bool blast) {
     g_sinceShot = 0.0f;
     if (g_shotLines < kMaxShotLines) {
         ++g_shotLines;
-        Log("%s 0x%02X %.1f m away (radius %.0f): +%.3f -> %.2f", blast ? "Explosion" : "Shot", ev, d / 100.0f,
+        Log("%s 0x%02X %.1f m away (radius %.0f): +%.3f -> %.2f", blast ? "Explosion" : silenced ? "Silenced shot" : "Shot", ev, d / 100.0f,
             radius, dose, g_level);
     }
 }
 
 // Thunk targets (pushad frame). args: radius, event, location*, instigator, source.
+using IsSilencedFn = BOOL(__thiscall*)(void* weapon);
+
 void __cdecl OnGunNoise(DWORD* args) {
     __try {
-        Heard(static_cast<int>(args[1]), reinterpret_cast<const float*>(args[2]), *reinterpret_cast<float*>(&args[0]),
-              false);
+        // args[4] = the weapon (source). Ask it: the event is 0x33 for every guard's shot.
+        int ev = static_cast<int>(args[1]);
+        bool silenced = ev == EV_Silenced ||
+                        (args[4] && reinterpret_cast<IsSilencedFn>(FN_IsSilenced)(reinterpret_cast<void*>(args[4])) != 0);
+        Heard(ev, reinterpret_cast<const float*>(args[2]), *reinterpret_cast<float*>(&args[0]), false, silenced);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
