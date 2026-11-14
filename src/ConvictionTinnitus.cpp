@@ -649,22 +649,28 @@ float FilterFreq(float hz) {
     return Clamp(w, 0.0f, kMaxFilterFreq);
 }
 
+// Worth writing: moved by more than eps, or reached its resting value exactly (small steps toward it
+// would otherwise leave the last write just short, e.g. a faint ringing that never stops).
+bool Moved(float v, float last, float eps, float rest) {
+    return fabsf(v - last) > eps || (v == rest && last != rest);
+}
+
 // Sets the voices (game thread and watchdog thread; takes g_audio).
 void SetVoices(float freq, float vol, float ring) {
     EnterCriticalSection(&g_audio);
     __try {
         if (g_world) {
-            if (fabsf(freq - g_setFreq) > 0.002f) {
+            if (Moved(freq, g_setFreq, 0.002f, kMaxFilterFreq)) {
                 FilterParams p = {0, freq, 1.0f};
                 Fn<SetFilterFn>(g_world, V_SetFilter)(g_world, &p, 0);
                 g_setFreq = freq;
             }
-            if (fabsf(vol - g_setVol) > 0.002f) {
+            if (Moved(vol, g_setVol, 0.002f, 1.0f)) {
                 Fn<SetVolumeFn>(g_world, V_SetVolume)(g_world, vol, 0);
                 g_setVol = vol;
             }
         }
-        if (g_ring && fabsf(ring - g_setRing) > 0.0005f) {
+        if (g_ring && Moved(ring, g_setRing, 0.0005f, 0.0f)) {
             Fn<SetVolumeFn>(g_ring, V_SetVolume)(g_ring, ring, 0);
             g_setRing = ring;
         }
