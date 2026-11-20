@@ -13,7 +13,6 @@ da=TINNITUS
 ru=ЗВОН В УШАХ
 uk=ДЗВІН У ВУХАХ
 zh=耳鸣
-ar=طنين الأذن
 
 en=Gunfire near you makes your ears ring and muffles the sound.
 fr=Les tirs proches font siffler vos oreilles et étouffent le son.
@@ -27,7 +26,6 @@ da=Skud tæt på dig får dine ører til at ringe og dæmper lyden.
 ru=Стрельба рядом вызывает звон в ушах и приглушает звук.
 uk=Стрілянина поруч викликає дзвін у вухах і глушить звук.
 zh=附近的枪声会让你耳鸣，并使声音发闷。
-ar=إطلاق النار قربك يجعل أذنيك تطنان ويكتم الصوت.
 
 en=SOUND
 fr=SON
@@ -41,7 +39,6 @@ da=LYD
 ru=ЗВУК
 uk=ЗВУК
 zh=声音
-ar=الصوت
 
 en=SHOTS
 fr=TIRS
@@ -55,7 +52,6 @@ da=SKUD
 ru=ВЫСТРЕЛЫ
 uk=ПОСТРІЛИ
 zh=枪声
-ar=الطلقات
 
 en=SENSITIVITY
 fr=SENSIBILITÉ
@@ -69,7 +65,6 @@ da=FØLSOMHED
 ru=ЧУВСТВИТЕЛЬНОСТЬ
 uk=ЧУТЛИВІСТЬ
 zh=灵敏度
-ar=الحساسية
 
 en=OFF
 fr=DÉSACTIVÉ
@@ -83,7 +78,6 @@ da=FRA
 ru=ВЫКЛ
 uk=ВИМКНЕНО
 zh=关闭
-ar=إيقاف
 
 en=How fast gunfire builds up the ringing.
 fr=Vitesse à laquelle les tirs font monter le sifflement.
@@ -97,7 +91,6 @@ da=Hvor hurtigt skud opbygger ringen for ørerne.
 ru=Как быстро от стрельбы нарастает звон.
 uk=Як швидко від стрілянини наростає дзвін.
 zh=枪声累积耳鸣的速度。
-ar=سرعة تراكم الطنين بسبب إطلاق النار.
 
 en=FADE TIME
 fr=DURÉE DU FONDU
@@ -111,7 +104,6 @@ da=OVERGANGSTID
 ru=ВРЕМЯ ЗАТУХАНИЯ
 uk=ЧАС ЗГАСАННЯ
 zh=消退时间
-ar=مدة التلاشي
 
 en=How long the ringing takes to fade away.
 fr=Temps que met le sifflement à s'estomper.
@@ -125,7 +117,6 @@ da=Hvor længe ringen er om at forsvinde.
 ru=Сколько времени затихает звон.
 uk=Скільки часу згасає дзвін.
 zh=耳鸣消退所需的时间。
-ar=المدة التي يستغرقها الطنين ليتلاشى.
 
 en=DISTANCE
 fr=DISTANCE
@@ -139,7 +130,6 @@ da=AFSTAND
 ru=РАССТОЯНИЕ
 uk=ВІДСТАНЬ
 zh=距离
-ar=المسافة
 
 en=IGNORED
 fr=IGNORÉE
@@ -153,7 +143,6 @@ da=IGNORERET
 ru=НЕ УЧИТЫВАЕТСЯ
 uk=НЕ ВРАХОВУЄТЬСЯ
 zh=忽略
-ar=متجاهلة
 
 en=How much less far-away shots count.
 fr=À quel point les tirs lointains comptent moins.
@@ -167,7 +156,6 @@ da=Hvor meget mindre fjerne skud tæller.
 ru=Насколько меньше учитываются дальние выстрелы.
 uk=Наскільки менше важать далекі постріли.
 zh=远处枪声的计入程度降低多少。
-ar=مدى تقليل احتساب الطلقات البعيدة.
 
 en=RINGING VOLUME
 fr=VOLUME DU SIFFLEMENT
@@ -181,7 +169,6 @@ da=RINGENS LYDSTYRKE
 ru=ГРОМКОСТЬ ЗВОНА
 uk=ГУЧНІСТЬ ДЗВОНУ
 zh=耳鸣音量
-ar=شدة الطنين
 
 en=How loud the ringing is.
 fr=Volume du sifflement.
@@ -195,7 +182,6 @@ da=Hvor høj ringen er.
 ru=Насколько громкий звон.
 uk=Наскільки гучний дзвін.
 zh=耳鸣的响度。
-ar=مدى ارتفاع الطنين.
 
 en=MUFFLING
 fr=ÉTOUFFEMENT
@@ -209,7 +195,6 @@ da=DÆMPNING
 ru=ПРИГЛУШЕНИЕ
 uk=ПРИГЛУШЕННЯ
 zh=闷音
-ar=الكتم
 
 en=How muffled everything else sounds.
 fr=À quel point le reste du son est étouffé.
@@ -223,7 +208,6 @@ da=Hvor dæmpet alt andet lyder.
 ru=Насколько приглушено все остальное.
 uk=Наскільки приглушено звучить усе інше.
 zh=其他声音变闷的程度。
-ar=مدى كتم بقية الأصوات.
 
 en=PITCH
 fr=HAUTEUR
@@ -237,7 +221,6 @@ da=TONEHØJDE
 ru=ВЫСОТА
 uk=ВИСОТА
 zh=音调
-ar=حدة الصوت
 
 en=Pitch of the ringing.
 fr=Hauteur du sifflement.
@@ -251,7 +234,6 @@ da=Ringens tonehøjde.
 ru=Высота тона звона.
 uk=Висота тону дзвону.
 zh=耳鸣的音调。
-ar=حدة الطنين.
 
 en=SILENCED SHOTS
 fr=TIRS SILENCIEUX
@@ -265,7 +247,6 @@ da=LYDDÆMPEDE SKUD
 ru=ВЫСТРЕЛЫ С ГЛУШИТЕЛЕМ
 uk=ПОСТРІЛИ З ГЛУШНИКОМ
 zh=消音枪声
-ar=الطلقات المكتومة
 
 en=How much a silenced shot counts.
 fr=Poids d'un tir avec silencieux.
@@ -279,7 +260,6 @@ da=Hvor meget et lyddæmpet skud tæller.
 ru=Насколько учитывается выстрел с глушителем.
 uk=Скільки важить постріл із глушником.
 zh=一发消音枪声的计入程度。
-ar=مقدار احتساب الطلقة المكتومة.
 
 en=EXPLOSIONS
 fr=EXPLOSIONS
@@ -293,7 +273,6 @@ da=EKSPLOSIONER
 ru=ВЗРЫВЫ
 uk=ВИБУХИ
 zh=爆炸
-ar=الانفجارات
 
 en=How many shots an explosion counts as.
 fr=Nombre de tirs auquel équivaut une explosion.
@@ -307,4 +286,3 @@ da=Hvor mange skud en eksplosion tæller som.
 ru=Скольким выстрелам равен взрыв.
 uk=Скільком пострілам дорівнює вибух.
 zh=一次爆炸相当于多少发枪声。
-ar=عدد الطلقات التي يحتسب بها الانفجار.
