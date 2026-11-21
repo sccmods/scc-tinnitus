@@ -1,4 +1,5 @@
-// ConvictionTinnitus - Ultimate ASI Loader plugin for Splinter Cell: Conviction (PC, Conviction_game.exe 1.04).
+// ConvictionTinnitus - Ultimate ASI Loader plugin for Splinter Cell: Conviction (PC, Conviction_game.exe:
+// retail 1.04 and the Ubisoft Connect 2015 build; the addresses in comments are retail).
 //
 // Gunfire you hear (yours, your partner's, the guards') builds up a ringing in your ears and muffles the
 // rest of the game's sound. Each shot adds to it, less the further away it is; silenced shots add little,
@@ -45,40 +46,59 @@ using scc::WriteCodeAtomic;
 namespace {
 
 // ---------------------------------------------------------------------------------------------
-// Game addresses (Conviction_game.exe, image base 0x400000, no ASLR)
+// Game addresses (Conviction_game.exe, image base 0x400000, no ASLR). Comments give retail 1.04
+// addresses; ResolveAddresses picks the running build's (0 = unknown build).
 // ---------------------------------------------------------------------------------------------
-constexpr DWORD CALL_GunNoise = 0x005409FA;     // call [edx+0x314] (MakeNoise), ecx = weapon
-constexpr DWORD CALL_BlastNoise = 0x0051DDF0;   // call [eax+0x314] (MakeNoise), event 0x31 / 0x32
-constexpr DWORD VT_GameEngine = 0x010B7FEC;
+DWORD CALL_GunNoise = 0;                        // call [edx+0x314] (MakeNoise), ecx = weapon
+DWORD CALL_BlastNoise = 0;                      // call [eax+0x314] (MakeNoise), event 0x31 / 0x32
+DWORD VT_GameEngine = 0;
 constexpr DWORD SLOT_Tick = 0x5C;               // void __thiscall(engine, float dt), ret 4
-constexpr DWORD FN_Tick = 0x0079F0D9;
+DWORD FN_Tick = 0;
 constexpr DWORD SLOT_LocalController = 0x128;   // APlayerController* __thiscall(engine)
-constexpr DWORD FN_LocalController = 0x00796F8A;
-constexpr DWORD FN_GetAIManager = 0x005817C7;   // AEAIManager* __cdecl()
-constexpr DWORD FN_IsSilenced = 0x0053ED04;     // BOOL __thiscall(weapon)
+DWORD FN_LocalController = 0;
+DWORD FN_GetAIManager = 0;                      // AEAIManager* __cdecl()
+DWORD FN_IsSilenced = 0;                        // BOOL __thiscall(weapon)
 constexpr DWORD AIM_LevelInfo = 0x130;
 constexpr DWORD LI_TimeSeconds = 0x688;
 constexpr DWORD PC_Pawn = 0x388;
 constexpr DWORD ACTOR_Flags64 = 0x64;           // 0x100000 player pawn
 constexpr DWORD ACTOR_Location = 0x94;
-constexpr DWORD IAT_CoCreateInstance = 0x00F29C0C;
+DWORD IAT_CoCreateInstance = 0;
+DWORD SIG_GunArgs = 0, SIG_BlastArgs = 0, SIG_GunSilenced = 0;
+
+void ResolveAddresses() {  //                retail 1.04   Ubisoft 2015
+    CALL_GunNoise = scc::VA(0x005409FA, 0x00541109);
+    CALL_BlastNoise = scc::VA(0x0051DDF0, 0x0051E4BD);
+    VT_GameEngine = scc::VA(0x010B7FEC, 0x010B8044);
+    FN_Tick = scc::VA(0x0079F0D9, 0x0079F601);
+    FN_LocalController = scc::VA(0x00796F8A, 0x00797210);
+    FN_GetAIManager = scc::VA(0x005817C7, 0x00581D3F);
+    FN_IsSilenced = scc::VA(0x0053ED04, 0x0053F433);
+    IAT_CoCreateInstance = scc::VA(0x00F29C0C, 0x00F29C10);
+    SIG_GunArgs = scc::VA(0x005409E1, 0x005410F0);
+    SIG_BlastArgs = scc::VA(0x0051DDE4, 0x0051E4B1);
+    SIG_GunSilenced = scc::VA(0x00540995, 0x005410A4);
+}
 
 constexpr int EV_Silenced = 0x35;
 constexpr int EV_Explosion = 0x31;
 
 struct Sig {
-    DWORD va;
-    const char* hex;
+    const DWORD* va;
+    const char* hex;     // retail 1.04
+    const char* hexUbi;  // Ubisoft 2015 (rel32 / absolute operands differ), null = same as retail
     const char* what;
 };
 const Sig kSigs[] = {
-    {0x005409E1, "D9 83 48 08 00 00 8B 13 53 50 8D 84 24 C8 00 00 00 50 51 51 8B CB D9 1C 24", "gunfire noise args"},
-    {0x0051DDE4, "D9 05 DC 7A 00 01 8B 01 51 D9 1C 24", "explosion noise args"},
-    {FN_Tick, "55 8D 6C 24 8C 81 EC 0C 01 00 00 53 56 57 33 FF", "UGameEngine::Tick"},
-    {FN_LocalController, "8B 81 9C 01 00 00 56 33 F6 3B C6 75", "GetLocalController"},
-    {FN_GetAIManager, "E8 69 0F 01 00 85 C0 74 07 8B 80 B8 11 00 00 C3", "AIManager accessor"},
-    {FN_IsSilenced, "56 8B F1 F6 86 54 08 00 00 10 74 05 33 C0 40 5E C3", "IsSilenced"},
-    {0x00540995, "8B CB E8 68 E3 FF FF", "gunfire noise: IsSilenced(weapon)"},
+    {&SIG_GunArgs, "D9 83 48 08 00 00 8B 13 53 50 8D 84 24 C8 00 00 00 50 51 51 8B CB D9 1C 24", nullptr,
+     "gunfire noise args"},
+    {&SIG_BlastArgs, "D9 05 DC 7A 00 01 8B 01 51 D9 1C 24", "D9 05 14 7B 00 01 8B 01 51 D9 1C 24", "explosion noise args"},
+    {&FN_Tick, "55 8D 6C 24 8C 81 EC 0C 01 00 00 53 56 57 33 FF", nullptr, "UGameEngine::Tick"},
+    {&FN_LocalController, "8B 81 9C 01 00 00 56 33 F6 3B C6 75", nullptr, "GetLocalController"},
+    {&FN_GetAIManager, "E8 69 0F 01 00 85 C0 74 07 8B 80 B8 11 00 00 C3", "E8 65 0F 01 00 85 C0 74 07 8B 80 B8 11 00 00 C3",
+     "AIManager accessor"},
+    {&FN_IsSilenced, "56 8B F1 F6 86 54 08 00 00 10 74 05 33 C0 40 5E C3", nullptr, "IsSilenced"},
+    {&SIG_GunSilenced, "8B CB E8 68 E3 FF FF", "8B CB E8 88 E3 FF FF", "gunfire noise: IsSilenced(weapon)"},
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -722,7 +742,7 @@ DWORD WINAPI Watchdog(LPVOID) {
 using TickFn = void(__fastcall*)(BYTE* eng, void*, float dt);
 using PtrFn = BYTE*(__fastcall*)(BYTE* self, void*);
 using CdeclPtrFn = BYTE*(__cdecl*)();
-TickFn g_origTick = reinterpret_cast<TickFn>(FN_Tick);
+TickFn g_origTick = nullptr;  // FN_Tick or another mod's hook (Install)
 BYTE* g_lastLevel = nullptr;
 float g_lastTime = -1.0f;
 float g_loggedLevel = 0.0f;
@@ -809,10 +829,18 @@ bool Install() {
         Log("Unexpected image base; disabled");
         return false;
     }
+    int build = scc::GameBuild();
+    Log("Game build: %s", scc::BuildName(build));
+    ResolveAddresses();
+    if (!FN_Tick) {
+        Log("Not available on %s", scc::BuildName(build));
+        return false;
+    }
+    bool ubi = build == scc::BUILD_UBI2015;
     bool ok = true;
     for (const Sig& s : kSigs)
-        if (!CheckBytes(s.va, s.hex)) {
-            Log("Signature mismatch at %08lX (%s)", s.va, s.what);
+        if (!CheckBytes(*s.va, ubi && s.hexUbi ? s.hexUbi : s.hex)) {
+            Log("Signature mismatch at %08lX (%s)", *s.va, s.what);
             ok = false;
         }
     const DWORD* vt = reinterpret_cast<const DWORD*>(VT_GameEngine);
