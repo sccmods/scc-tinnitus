@@ -169,13 +169,13 @@ using CoCreateFn = HRESULT(__stdcall*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOI
 // Config
 // ---------------------------------------------------------------------------------------------
 struct Config {
-    float sensitivity = 1.0f;  // x
-    float fade = 12.0f;        // s from full ringing to silence
+    float sensitivity = 0.2f;  // x
+    float fade = 4.0f;        // s from full ringing to silence
     float distance = 0.25f;    // how much distance weakens a shot
-    float ringing = 100.0f;    // % volume of the ringing
-    float muffle = 80.0f;      // % how much the game's sound is muffled at full ringing
-    float silenced = 15.0f;    // % of a loud shot
-    float explosions = 8.0f;   // x a loud shot
+    float ringing = 8.0f;    // % volume of the ringing
+    float muffle = 5.0f;      // % how much the game's sound is muffled at full ringing
+    float silenced = 0.0f;    // % of a loud shot
+    float explosions = 2.0f;   // x a loud shot
     float pitch = 4200.0f;     // Hz (start-up only)
     bool log = true;
 };
@@ -186,14 +186,14 @@ float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v;
 
 void LoadConfig() {
     snprintf(g_ini, sizeof(g_ini), "%s\\ConvictionTinnitus.ini", g_dir);
-    g_cfg.sensitivity = Clamp(ReadFloat("MAIN", "Sensitivity", 1.0f), 0.0f, 10.0f);
-    g_cfg.fade = Clamp(ReadFloat("MAIN", "Fade", 12.0f), 0.5f, 300.0f);
+    g_cfg.sensitivity = Clamp(ReadFloat("MAIN", "Sensitivity", 0.2f), 0.0f, 10.0f);
+    g_cfg.fade = Clamp(ReadFloat("MAIN", "Fade", 4.0f), 0.5f, 300.0f);
     g_cfg.distance = Clamp(ReadFloat("MAIN", "Distance", 0.25f), 0.0f, 4.0f);
-    g_cfg.ringing = Clamp(ReadFloat("Sound", "Ringing", 100.0f), 0.0f, 300.0f);
-    g_cfg.muffle = Clamp(ReadFloat("Sound", "Muffle", 80.0f), 0.0f, 100.0f);
+    g_cfg.ringing = Clamp(ReadFloat("Sound", "Ringing", 8.0f), 0.0f, 300.0f);
+    g_cfg.muffle = Clamp(ReadFloat("Sound", "Muffle", 5.0f), 0.0f, 100.0f);
     g_cfg.pitch = Clamp(ReadFloat("Sound", "Pitch", 4200.0f), 500.0f, 12000.0f);
-    g_cfg.silenced = Clamp(ReadFloat("Shots", "Silenced", 15.0f), 0.0f, 400.0f);
-    g_cfg.explosions = Clamp(ReadFloat("Shots", "Explosions", 8.0f), 0.0f, 100.0f);
+    g_cfg.silenced = Clamp(ReadFloat("Shots", "Silenced", 0.0f), 0.0f, 400.0f);
+    g_cfg.explosions = Clamp(ReadFloat("Shots", "Explosions", 2.0f), 0.0f, 100.0f);
     g_cfg.log = GetPrivateProfileIntA("MAIN", "Log", 1, g_ini) != 0;
 }
 

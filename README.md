@@ -1,5 +1,7 @@
 # TINNITUS
 
+Very faint by default: sensitivity 0.2, ringing volume 8%, muffling 5%, and a 4-second fade. Silenced shots are ignored; an explosion counts as two loud shots.
+
 Gunfire you hear (yours, your partner's, the guards') builds up a ringing in your ears and muffles the
 rest of the game's sound. Closer shots count more, silenced shots a little, explosions a lot. When the
 shooting stops it fades away. Sensitivity, fade time, distance, ringing volume and muffling are settings.
