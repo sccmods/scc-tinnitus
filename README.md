@@ -3,8 +3,9 @@
 Very faint by default: sensitivity 0.2, ringing volume 8%, muffling 5%, and a 4-second fade. Silenced shots are ignored; an explosion counts as two loud shots.
 
 Gunfire you hear (yours, your partner's, the guards') builds up a ringing in your ears and muffles the
-rest of the game's sound. Closer shots count more, silenced shots a little, explosions a lot. When the
-shooting stops it fades away. Sensitivity, fade time, distance, ringing volume and muffling are settings.
+rest of the game's sound. Closer shots count more and explosions a lot; silenced shots count only if
+you set them to. When the shooting stops it fades away. Sensitivity, fade time, distance, ringing
+volume, muffling and silenced shots are settings.
 
 Only your own sound changes: safe in co-op, each player can set it differently.
 
